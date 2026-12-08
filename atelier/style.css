@@ -970,3 +970,101 @@ button.entete-titre.actif { border-bottom-color: var(--laiton); }
 .cfg-preset-form .pf-ajouter, .cfg-preset-form .pf-boutons { grid-column: 1 / -1; justify-self: end; }
 .pf-boutons { display: flex; gap: 12px; align-items: center; }
 @media (max-width: 560px) { .cfg-preset-form { grid-template-columns: 1fr; } .devis-saisie-bas input[type=number] { width: 110px; } }
+
+/* ============================================================
+   v8.5 — Tableau "Dû par les clients pro" lisible :
+   colonnes fixes alignées, traits de séparation, lignes alternées
+   ============================================================ */
+#bilan-pro { border: 1px solid var(--ligne); border-radius: 10px; overflow-x: auto; }
+.bilan-ligne-pro {
+  grid-template-columns: minmax(170px, 1fr) 168px 168px 168px 124px;
+  gap: 0; padding: 0; align-items: stretch;
+  border-bottom: 1px solid rgba(255, 255, 255, .09);
+}
+.bilan-ligne-pro > span {
+  display: flex; align-items: center; padding: 11px 14px;
+  border-left: 1px solid rgba(255, 255, 255, .07);
+}
+.bilan-ligne-pro > span:first-child { border-left: 0; }
+.bilan-ligne-pro > span:nth-child(2),
+.bilan-ligne-pro > span:nth-child(3),
+.bilan-ligne-pro > span:nth-child(4) {
+  justify-content: flex-end; text-align: right; min-width: 0;
+  font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bilan-ligne-pro > span:nth-child(5) { justify-content: center; padding: 6px 10px; }
+.bilan-ligne-pro:not(.bilan-ligne-titre):not(.bilan-ligne-total):nth-child(even) { background: rgba(255, 255, 255, .028); }
+.bilan-ligne-pro:not(.bilan-ligne-titre):not(.bilan-ligne-total):hover { background: rgba(201, 160, 80, .08); }
+.bilan-ligne-pro.bilan-ligne-titre { background: rgba(255, 255, 255, .04); border-bottom: 1px solid var(--laiton-fonce); }
+.bilan-ligne-pro.bilan-ligne-titre > span { padding-top: 9px; padding-bottom: 9px; }
+.bilan-ligne-pro.bilan-ligne-titre > span:nth-child(n+2) { justify-content: flex-end; white-space: nowrap; }
+.bilan-ligne-pro.bilan-ligne-total { border-top: 2px solid var(--laiton-fonce); background: rgba(201, 160, 80, .06); }
+.bilan-ligne-pro .btn-facture { white-space: nowrap; }
+@media (max-width: 900px) {
+  .bilan-ligne-pro { min-width: 800px; }
+}
+
+/* v8.6 — État "Rendu · Facturé" sur les cartes */
+.statut-facture { color: #A98BF0; background: rgba(169, 139, 240, .1) !important; }
+
+/* ============================================================
+   v8.8 — Page Analytique
+   ============================================================ */
+.ana-controles { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ana-source { color: var(--texte-2); font-size: .8rem; margin: -6px 0 14px; }
+.ana-texte p { margin: 0 0 10px; line-height: 1.6; color: var(--texte); }
+.ana-texte p:last-child { margin-bottom: 0; }
+.ana-texte b { color: var(--laiton); font-weight: 600; }
+.ana-hausse { color: var(--emauxvert); font-weight: 600; white-space: nowrap; }
+.ana-baisse { color: var(--emauxrouge); font-weight: 600; white-space: nowrap; }
+.ana-stable { color: var(--texte-2); white-space: nowrap; }
+
+.ana-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.ana-kpi { background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; padding: 14px 16px; }
+.ana-kpi-lib { font-size: .72rem; text-transform: uppercase; letter-spacing: .1em; color: var(--texte-2); }
+.ana-kpi-val { font-family: "JetBrains Mono", monospace; font-size: 1.5rem; font-weight: 700; color: var(--texte); margin: 6px 0 4px; white-space: nowrap; }
+.ana-kpi-sous { font-size: .78rem; color: var(--texte-2); }
+@media (max-width: 900px) { .ana-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.ana-graph { padding-top: 8px; }
+.ana-barres { position: relative; display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 6px; height: 220px; align-items: end; padding-bottom: 38px; }
+.ana-col { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.ana-pile { width: 70%; max-width: 46px; display: flex; flex-direction: column-reverse; border-radius: 5px 5px 0 0; overflow: hidden; min-height: 2px; }
+.ana-pile i { display: block; }
+.ana-col b { order: -1; margin-bottom: 4px; font-family: "JetBrains Mono", monospace; font-size: .75rem; color: var(--texte); }
+.ana-col span { position: absolute; bottom: -30px; font-size: .72rem; color: var(--texte-2); white-space: nowrap; }
+.seg-client { background: #B58C38; }
+.seg-pro { background: #4A8BD6; }
+.seg-pendule { background: #8A6FD1; }
+.ana-moy { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(255, 255, 255, .25); pointer-events: none; margin-bottom: 38px; }
+.ana-moy span { position: absolute; right: 0; top: -18px; font-size: .7rem; color: var(--texte-2); }
+.ana-legende { display: flex; gap: 18px; justify-content: center; font-size: .8rem; color: var(--texte-2); margin-top: 4px; }
+.ana-legende i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+.ana-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--ligne); border-radius: 10px; }
+.ana-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.ana-table th, .ana-table td { padding: 10px 12px; border-bottom: 1px solid rgba(255, 255, 255, .08); border-left: 1px solid rgba(255, 255, 255, .06); text-align: right; white-space: nowrap; }
+.ana-table th:first-child, .ana-table td:first-child { border-left: 0; text-align: left; }
+.ana-table thead th { background: rgba(255, 255, 255, .04); font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; color: var(--texte-2); font-weight: 600; border-bottom: 1px solid var(--laiton-fonce); }
+.ana-table td { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+.ana-table td:first-child { font-family: inherit; }
+.ana-table td small { display: block; font-size: .72rem; color: var(--texte-2); margin-top: 2px; white-space: normal; }
+.ana-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, .025); }
+.ana-table tbody tr:hover { background: rgba(201, 160, 80, .08); }
+.ana-table tfoot td { border-top: 2px solid var(--laiton-fonce); border-bottom: 0; color: var(--laiton); font-weight: 700; background: rgba(201, 160, 80, .06); }
+.ana-table-compacte th, .ana-table-compacte td { padding: 8px 10px; }
+
+.ana-jauge { display: inline-block; width: 46px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); margin-right: 8px; vertical-align: middle; overflow: hidden; }
+.ana-jauge i { display: block; height: 100%; background: var(--laiton); border-radius: 3px; }
+.ana-jauge.large { width: auto; flex: 1; margin: 0; }
+
+.ana-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.ana-2col > .bloc { min-width: 0; }
+@media (max-width: 900px) { .ana-2col { grid-template-columns: 1fr; } }
+
+.ana-jours { display: flex; flex-direction: column; gap: 10px; }
+.ana-jour { display: grid; grid-template-columns: 90px 1fr 36px 44px; align-items: center; gap: 10px; font-size: .88rem; }
+.ana-jour b { font-family: "JetBrains Mono", monospace; text-align: right; }
+.ana-jour em { font-style: normal; color: var(--texte-2); font-size: .78rem; text-align: right; }
+.ana-jour .ana-jauge { height: 10px; }

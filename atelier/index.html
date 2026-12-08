@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Atelier — Horlogerie Haratyk</title>
-<link rel="stylesheet" href="style.css?v=8.4">
+<link rel="stylesheet" href="style.css?v=8.8">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0F1418">
 </head>
@@ -138,6 +138,7 @@
         <button type="button" id="mois-suiv" class="btn btn-secondaire mois-fleche" title="Mois suivant">›</button>
       </div>
       <div class="bilan-actions">
+        <button id="btn-analyse" class="btn btn-secondaire" title="Statistiques détaillées de l'atelier">📊 Analytique</button>
         <button id="btn-pile" class="btn btn-secondaire">🔋 + Pile 10 €</button>
         <button id="btn-pile-annuler" class="btn btn-danger" title="Supprimer la dernière pile enregistrée" hidden>🗑</button>
       </div>
@@ -241,6 +242,71 @@
       <div id="bilan-journal" style="margin-top:14px" hidden></div>
     </section>
 
+  </main>
+
+  <!-- ============ VUE : ANALYTIQUE ============ -->
+  <main id="vue-analyse" class="vue vue-large" hidden>
+    <div class="bilan-entete">
+      <h1 class="tickets-titre" style="margin:0">Analytique</h1>
+      <div class="ana-controles">
+        <select id="ana-periode" class="bilan-select" aria-label="Période analysée">
+          <option value="6">6 derniers mois</option>
+          <option value="12" selected>12 derniers mois</option>
+          <option value="24">24 derniers mois</option>
+        </select>
+        <button type="button" id="btn-ana-retour" class="btn btn-secondaire">‹ Vue d'ensemble</button>
+      </div>
+    </div>
+    <p class="ana-source" id="ana-source"></p>
+
+    <section class="bloc">
+      <h2>Ce qu'il faut retenir</h2>
+      <div id="ana-texte" class="ana-texte"></div>
+    </section>
+
+    <div id="ana-kpis" class="ana-kpis"></div>
+
+    <section class="bloc">
+      <h2>Montres entrées par mois</h2>
+      <div id="ana-graph" class="ana-graph"></div>
+    </section>
+
+    <section class="bloc">
+      <h2>Tableau mensuel</h2>
+      <div id="ana-mensuel" class="ana-scroll"></div>
+    </section>
+
+    <section class="bloc">
+      <h2>Délais</h2>
+      <div id="ana-delais" class="ana-scroll"></div>
+    </section>
+
+    <section class="bloc">
+      <h2>Clients pro</h2>
+      <div id="ana-pros" class="ana-scroll"></div>
+    </section>
+
+    <div class="ana-2col">
+      <section class="bloc">
+        <h2>Marques les plus fréquentes</h2>
+        <div id="ana-marques" class="ana-scroll"></div>
+      </section>
+      <section class="bloc">
+        <h2>Types d'objet</h2>
+        <div id="ana-types" class="ana-scroll"></div>
+      </section>
+    </div>
+
+    <div class="ana-2col">
+      <section class="bloc">
+        <h2>Jours de dépôt</h2>
+        <div id="ana-jours"></div>
+      </section>
+      <section class="bloc">
+        <h2>Devis : acceptation par montant</h2>
+        <div id="ana-tranches" class="ana-scroll"></div>
+      </section>
+    </div>
   </main>
 
   <!-- ============ VUE : PIÈCES ============ -->
@@ -437,6 +503,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="app.js?v=8.5"></script>
+<script type="module" src="app.js?v=8.8"></script>
 </body>
 </html>

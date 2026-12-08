@@ -231,8 +231,9 @@ function montrerVue(nom) {
     $("#tickets-titre").textContent = modePendule ? "Pendules" : (modePro ? "Tickets professionnels" : "Tickets atelier client");
     rendreListe();
   }
-  $("#btn-atelier").classList.toggle("actif", nom === "bilan");
+  $("#btn-atelier").classList.toggle("actif", nom === "bilan" || nom === "analyse");
   if (nom === "bilan") rendreBilan();
+  if (nom === "analyse") ouvrirAnalyse();
   if (nom === "pieces") rendrePieces();
   if (nom === "reglages") { rendreTableHoraires(); rendreEditeursListes(); majBoutonNotifAtelier(); }
   window.scrollTo(0, 0);
@@ -1075,6 +1076,7 @@ function demarrerEcouteTickets() {
     $("#badge-pro").textContent = nPro;
     $("#badge-pro").hidden = nPro === 0;
     if (!$("#vue-bilan").hidden) rendreBilan();
+    if (!$("#vue-analyse").hidden) rendreAnalyse();
     majBadgePieces();
     if (!$("#vue-pieces").hidden) rendrePieces();
     // rafraîchir la fiche ouverte si besoin
@@ -1492,7 +1494,9 @@ function rendreListe() {
         const m = montantTicket(t);
         return `<div class="tc-rendu">${d ? "Rendu le " + d.toLocaleDateString("fr-FR") : ""}${m ? "<br><b>" + eur(m) + "</b>" : ""}</div>`;
       })() : ""}
-      <div class="tc-statut statut-${t.statut}">${statutLabel(t.statut)}</div>
+      ${t.statut === "rendu" && t.facture
+        ? `<div class="tc-statut statut-facture" title="Facturé le ${fmtDate(t.factureDate)}">Rendu · Facturé</div>`
+        : `<div class="tc-statut statut-${t.statut}">${statutLabel(t.statut)}</div>`}
     </div>
   `).join("") || `<p class="liste-vide">Aucun ticket ici pour l'instant.</p>`;
 
@@ -2937,3 +2941,368 @@ if ("serviceWorker" in navigator) {
   });
   if (pushDispo() && Notification.permission === "granted") swAtelier().catch(() => {});
 }
+
+// ============================================================
+// Analytique : statistiques détaillées de l'atelier
+// ============================================================
+let anaTickets = null;        // historique complet (chargé à l'ouverture)
+let anaChargement = null;
+
+const J = 86400000;
+const dEntree = t => t.createdAt?.toDate ? t.createdAt.toDate() : (t.createdAt ? new Date(t.createdAt) : null);
+const dIso = v => (v ? new Date(v) : null);
+const jours = (a, b) => (a && b && b >= a ? (b - a) / J : null);
+const moyenne = l => (l.length ? l.reduce((s, x) => s + x, 0) / l.length : null);
+const mediane = l => {
+  if (!l.length) return null;
+  const s = [...l].sort((a, b) => a - b), m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const fmtJ = v => {
+  if (v == null) return "—";
+  if (v < 1) return Math.max(1, Math.round(v * 24)) + " h";
+  return (v < 10 ? v.toFixed(1).replace(".", ",") : Math.round(v)) + " j";
+};
+const fmtPct = v => (v == null ? "—" : Math.round(v * 100) + " %");
+const cleMois = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+const MOIS_COURTS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+const libMois = (a, m, court) => (court ? MOIS_COURTS[m - 1] + " " + String(a).slice(2) : MOIS_FR[m - 1] + " " + a);
+const estPendule = t => t.typeObjet === TYPE_PENDULE;
+
+// Délais d'un ticket (en jours), null si l'étape n'a pas eu lieu
+function delaisTicket(t) {
+  const dv = t.devis || {};
+  const entree = dEntree(t);
+  const envoi = dIso(dv.dateEnvoi) || dateStatut(t, "devis_envoye");
+  const reponse = dIso(dv.dateReponse);
+  const accepte = dv.statut === "accepte" ? (reponse || dateStatut(t, "accepte")) : dateStatut(t, "accepte");
+  const pret = dateStatut(t, "pret");
+  const rendu = t.statut === "rendu" ? dateStatut(t, "rendu") : null;
+  return {
+    devis: jours(entree, envoi),                 // dépôt → devis envoyé
+    reponse: jours(envoi, reponse),              // devis envoyé → réponse du client
+    reparation: jours(accepte, pret),            // accord → prêt
+    retrait: jours(pret, rendu),                 // prêt → rendu
+    total: jours(entree, rendu)                  // dépôt → rendu
+  };
+}
+
+async function ouvrirAnalyse() {
+  if (!anaTickets) {
+    $("#ana-source").textContent = "Chargement de tout l'historique…";
+    rendreAnalyse(); // affichage immédiat avec les tickets déjà en mémoire
+    if (!anaChargement) {
+      anaChargement = getDocs(query(collection(db, "tickets"), orderBy("createdAt", "desc")))
+        .then(snap => { anaTickets = []; snap.forEach(d => anaTickets.push({ id: d.id, ...d.data() })); })
+        .catch(err => { console.error("Analytique : lecture complète refusée", err); anaTickets = null; })
+        .finally(() => { anaChargement = null; });
+    }
+    await anaChargement;
+  }
+  if (!$("#vue-analyse").hidden) rendreAnalyse();
+}
+
+function ticketsAnalyse() {
+  // Historique complet + versions à jour des tickets suivis en direct
+  const parId = new Map((anaTickets || []).map(t => [t.id, t]));
+  tousTickets.forEach(t => parId.set(t.id, t));
+  return [...parId.values()].filter(t => !t.supprime);
+}
+
+function rendreAnalyse() {
+  const tickets = ticketsAnalyse();
+  const nMois = parseInt($("#ana-periode").value, 10) || 12;
+  const auj = new Date();
+  $("#ana-source").textContent = (anaTickets ? "Tout l'historique" : "Derniers tickets chargés")
+    + " · " + tickets.length + " tickets analysés · mis à jour à "
+    + auj.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+  // ---------- Agrégats par mois ----------
+  const mois = [];
+  for (let i = nMois - 1; i >= 0; i--) {
+    const d = new Date(auj.getFullYear(), auj.getMonth() - i, 1);
+    mois.push({ a: d.getFullYear(), m: d.getMonth() + 1, cle: cleMois(d),
+      entrees: 0, client: 0, pro: 0, pendule: 0, envoyes: 0, acceptes: 0, refuses: 0,
+      delRep: [], rendus: 0, ca: 0, ventes: 0 });
+  }
+  const parCle = new Map(mois.map(x => [x.cle, x]));
+  // mois suivant le même calendrier un an avant (comparaison N-1)
+  const anPasse = new Map();
+
+  tickets.forEach(t => {
+    const e = dEntree(t);
+    if (e) {
+      const x = parCle.get(cleMois(e));
+      if (x) {
+        x.entrees++;
+        if (estPendule(t)) x.pendule++; else if (t.clientPro) x.pro++; else x.client++;
+      }
+      const k = cleMois(e);
+      anPasse.set(k, (anPasse.get(k) || 0) + 1);
+    }
+    const dv = t.devis || {};
+    const envoi = dIso(dv.dateEnvoi);
+    if (envoi) { const x = parCle.get(cleMois(envoi)); if (x) x.envoyes++; }
+    const rep = dIso(dv.dateReponse);
+    if (rep && (dv.statut === "accepte" || dv.statut === "refuse")) {
+      const x = parCle.get(cleMois(rep));
+      if (x) {
+        if (dv.statut === "accepte") x.acceptes++; else x.refuses++;
+        const r = jours(envoi, rep); if (r != null) x.delRep.push(r);
+      }
+    }
+    if (t.statut === "rendu") {
+      const r = dateStatut(t, "rendu");
+      const x = r && parCle.get(cleMois(r));
+      if (x) { x.rendus++; x.ca += montantTicket(t); }
+    }
+  });
+  mois.forEach(x => { x.ventes = ventesDuMois(x.a, x.m).reduce((s, v) => s + (parseFloat(v.montant) || 0), 0); });
+
+  // ---------- Tickets de la période ----------
+  const debut = new Date(mois[0].a, mois[0].m - 1, 1);
+  const dansPeriode = d => d && d >= debut;
+  const entresPeriode = tickets.filter(t => dansPeriode(dEntree(t)));
+  const rendusPeriode = tickets.filter(t => t.statut === "rendu" && dansPeriode(dateStatut(t, "rendu")));
+  const repondus = tickets.filter(t => {
+    const dv = t.devis || {};
+    return (dv.statut === "accepte" || dv.statut === "refuse") && dansPeriode(dIso(dv.dateReponse));
+  });
+  const nAcc = repondus.filter(t => t.devis.statut === "accepte").length;
+  const tauxAcc = repondus.length ? nAcc / repondus.length : null;
+  const del = rendusPeriode.map(delaisTicket);
+  const delRep = repondus.map(delaisTicket).map(d => d.reponse).filter(v => v != null);
+  const caPeriode = rendusPeriode.reduce((s, t) => s + montantTicket(t), 0);
+  const ventesPeriode = mois.reduce((s, x) => s + x.ventes, 0);
+  const panier = rendusPeriode.length ? caPeriode / rendusPeriode.filter(t => montantTicket(t) > 0).length || 0 : 0;
+  const enCours = tousTickets.filter(t => !["rendu", "refuse"].includes(t.statut));
+
+  // ---------- KPI ----------
+  const kpi = (lib, val, sous) => `<div class="ana-kpi"><div class="ana-kpi-lib">${lib}</div><div class="ana-kpi-val">${val}</div><div class="ana-kpi-sous">${sous || "&nbsp;"}</div></div>`;
+  const nPro = entresPeriode.filter(t => t.clientPro).length;
+  $("#ana-kpis").innerHTML = [
+    kpi("Montres entrées", entresPeriode.length, `${(entresPeriode.length / nMois).toFixed(1).replace(".", ",")} / mois · ${entresPeriode.length ? Math.round(nPro / entresPeriode.length * 100) : 0} % pro`),
+    kpi("Chiffre prestations", eur(caPeriode), `+ ${eur(ventesPeriode)} de ventes`),
+    kpi("Panier moyen", panier ? eur(panier) : "—", `${rendusPeriode.length} montres rendues`),
+    kpi("Taux d'acceptation", fmtPct(tauxAcc), `${nAcc} acceptés / ${repondus.length} réponses`),
+    kpi("Réponse aux devis", fmtJ(moyenne(delRep)), `médiane ${fmtJ(mediane(delRep))}`),
+    kpi("Dépôt → rendu", fmtJ(moyenne(del.map(d => d.total).filter(v => v != null))), `médiane ${fmtJ(mediane(del.map(d => d.total).filter(v => v != null)))}`),
+    kpi("En atelier maintenant", enCours.length, eur(enCours.reduce((s, t) => s + montantTicket(t), 0)) + " en jeu"),
+    kpi("Devis sans réponse", tousTickets.filter(t => t.statut === "devis_envoye").length,
+      (() => { const v = tousTickets.filter(t => t.statut === "devis_envoye").map(t => jours(dIso((t.devis || {}).dateEnvoi), auj)).filter(x => x != null); return v.length ? "le plus ancien : " + fmtJ(Math.max(...v)) : "aucun"; })())
+  ].join("");
+
+  // ---------- Graphique : entrées par mois (barres empilées) ----------
+  const maxE = Math.max(1, ...mois.map(x => x.entrees));
+  const moyE = moyenne(mois.map(x => x.entrees)) || 0;
+  $("#ana-graph").innerHTML = `
+    <div class="ana-barres" style="--n:${mois.length}">
+      <div class="ana-moy" style="bottom:${moyE / maxE * 100}%"><span>moy. ${moyE.toFixed(1).replace(".", ",")}</span></div>
+      ${mois.map(x => `
+        <div class="ana-col" title="${libMois(x.a, x.m)} : ${x.entrees} entrées (${x.client} client, ${x.pro} pro, ${x.pendule} pendule)">
+          <div class="ana-pile" style="height:${x.entrees / maxE * 100}%">
+            ${x.pendule ? `<i class="seg-pendule" style="flex:${x.pendule}"></i>` : ""}
+            ${x.pro ? `<i class="seg-pro" style="flex:${x.pro}"></i>` : ""}
+            ${x.client ? `<i class="seg-client" style="flex:${x.client}"></i>` : ""}
+          </div>
+          <b>${x.entrees || ""}</b>
+          <span>${libMois(x.a, x.m, true)}</span>
+        </div>`).join("")}
+    </div>
+    <div class="ana-legende"><span><i class="seg-client"></i>Client</span><span><i class="seg-pro"></i>Pro</span><span><i class="seg-pendule"></i>Pendule</span></div>`;
+
+  // ---------- Tableau mensuel ----------
+  const lignesM = [...mois].reverse();
+  const tot = k => mois.reduce((s, x) => s + x[k], 0);
+  const repTot = tot("acceptes") + tot("refuses");
+  $("#ana-mensuel").innerHTML = `
+    <table class="ana-table">
+      <thead><tr><th>Mois</th><th>Entrées</th><th>Client</th><th>Pro</th><th>Pendule</th><th>Devis envoyés</th><th>Acceptés</th><th>Refusés</th><th>Taux</th><th>Réponse moy.</th><th>Rendues</th><th>Prestations</th><th>Ventes</th><th>Panier moy.</th></tr></thead>
+      <tbody>${lignesM.map(x => {
+        const rep = x.acceptes + x.refuses;
+        return `<tr>
+          <td>${libMois(x.a, x.m)}</td><td><b>${x.entrees}</b></td><td>${x.client}</td><td>${x.pro}</td><td>${x.pendule}</td>
+          <td>${x.envoyes}</td><td>${x.acceptes}</td><td>${x.refuses}</td><td>${rep ? fmtPct(x.acceptes / rep) : "—"}</td>
+          <td>${fmtJ(moyenne(x.delRep))}</td><td>${x.rendus}</td><td>${x.ca ? eur(x.ca) : "—"}</td><td>${x.ventes ? eur(x.ventes) : "—"}</td>
+          <td>${x.rendus && x.ca ? eur(x.ca / x.rendus) : "—"}</td></tr>`;
+      }).join("")}</tbody>
+      <tfoot><tr><td>Total</td><td>${tot("entrees")}</td><td>${tot("client")}</td><td>${tot("pro")}</td><td>${tot("pendule")}</td>
+        <td>${tot("envoyes")}</td><td>${tot("acceptes")}</td><td>${tot("refuses")}</td><td>${repTot ? fmtPct(tot("acceptes") / repTot) : "—"}</td>
+        <td>${fmtJ(moyenne(mois.flatMap(x => x.delRep)))}</td><td>${tot("rendus")}</td><td>${eur(tot("ca"))}</td><td>${eur(tot("ventes"))}</td>
+        <td>${tot("rendus") ? eur(tot("ca") / tot("rendus")) : "—"}</td></tr></tfoot>
+    </table>`;
+
+  // ---------- Délais ----------
+  const etapesD = [
+    ["devis", "Dépôt → devis envoyé", "Ton temps de diagnostic"],
+    ["reponse", "Devis → réponse du client", "Temps de décision du client"],
+    ["reparation", "Accord → montre prête", "Ton temps de réparation (pièces comprises)"],
+    ["retrait", "Prête → rendue", "Temps avant que le client vienne la chercher"],
+    ["total", "Dépôt → rendu", "Durée totale à l'atelier"]
+  ];
+  const groupes = [
+    ["Tous", tickets.filter(t => dansPeriode(dEntree(t)) || dansPeriode(dateStatut(t, "rendu")))],
+    ["Client", tickets.filter(t => !t.clientPro && !estPendule(t) && (dansPeriode(dEntree(t)) || dansPeriode(dateStatut(t, "rendu"))))],
+    ["Pro", tickets.filter(t => t.clientPro && (dansPeriode(dEntree(t)) || dansPeriode(dateStatut(t, "rendu"))))]
+  ].map(([nom, l]) => [nom, l.map(delaisTicket)]);
+  $("#ana-delais").innerHTML = `
+    <table class="ana-table">
+      <thead><tr><th>Étape</th>${groupes.map(([n]) => `<th>${n} · moy.</th><th>${n} · médiane</th>`).join("")}<th>Mesures</th></tr></thead>
+      <tbody>${etapesD.map(([k, lib, aide]) => {
+        const vals = groupes.map(([, l]) => l.map(d => d[k]).filter(v => v != null));
+        return `<tr><td>${lib}<small>${aide}</small></td>${vals.map(v => `<td>${fmtJ(moyenne(v))}</td><td>${fmtJ(mediane(v))}</td>`).join("")}<td>${vals[0].length}</td></tr>`;
+      }).join("")}</tbody>
+    </table>`;
+
+  // ---------- Clients pro ----------
+  const pros = new Map();
+  tickets.filter(t => t.clientPro).forEach(t => {
+    const n = t.clientNom || "—";
+    if (!pros.has(n)) pros.set(n, { n, entrees: 0, ca: 0, rendus: 0, acc: 0, rep: 0, delRep: [], delTot: [] });
+    const p = pros.get(n);
+    if (dansPeriode(dEntree(t))) p.entrees++;
+    const d = delaisTicket(t);
+    if (t.statut === "rendu" && dansPeriode(dateStatut(t, "rendu"))) { p.rendus++; p.ca += montantTicket(t); if (d.total != null) p.delTot.push(d.total); }
+    const dv = t.devis || {};
+    if ((dv.statut === "accepte" || dv.statut === "refuse") && dansPeriode(dIso(dv.dateReponse))) {
+      p.rep++; if (dv.statut === "accepte") p.acc++;
+      if (d.reponse != null) p.delRep.push(d.reponse);
+    }
+  });
+  const listePros = [...pros.values()].filter(p => p.entrees || p.rendus || p.rep).sort((a, b) => b.ca - a.ca || b.entrees - a.entrees);
+  const caPros = listePros.reduce((s, p) => s + p.ca, 0);
+  $("#ana-pros").innerHTML = listePros.length ? `
+    <table class="ana-table">
+      <thead><tr><th>Client pro</th><th>Montres entrées</th><th>Rendues</th><th>Prestations</th><th>Part du CA pro</th><th>Panier moy.</th><th>Taux d'acceptation</th><th>Réponse moy.</th><th>Durée moy. atelier</th></tr></thead>
+      <tbody>${listePros.map(p => `<tr>
+        <td>${echap(p.n)}</td><td>${p.entrees}</td><td>${p.rendus}</td><td>${p.ca ? eur(p.ca) : "—"}</td>
+        <td><span class="ana-jauge"><i style="width:${caPros ? p.ca / caPros * 100 : 0}%"></i></span>${caPros ? Math.round(p.ca / caPros * 100) + " %" : "—"}</td>
+        <td>${p.rendus && p.ca ? eur(p.ca / p.rendus) : "—"}</td><td>${p.rep ? fmtPct(p.acc / p.rep) : "—"}</td>
+        <td>${fmtJ(moyenne(p.delRep))}</td><td>${fmtJ(moyenne(p.delTot))}</td></tr>`).join("")}</tbody>
+    </table>` : "<p class='liste-vide'>Aucun ticket pro sur la période.</p>";
+
+  // ---------- Classements : marques, types ----------
+  const classement = (cle, cible, titre) => {
+    const m = new Map();
+    entresPeriode.forEach(t => {
+      const v = (t[cle] || "").trim(); if (!v) return;
+      const k = v.toUpperCase();
+      if (!m.has(k)) m.set(k, { v, n: 0, ca: 0, acc: 0, rep: 0 });
+      const x = m.get(k); x.n++;
+      if (t.statut === "rendu") x.ca += montantTicket(t);
+      const dv = t.devis || {};
+      if (dv.statut === "accepte" || dv.statut === "refuse") { x.rep++; if (dv.statut === "accepte") x.acc++; }
+    });
+    const l = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 12);
+    const max = Math.max(1, ...l.map(x => x.n));
+    $(cible).innerHTML = l.length ? `
+      <table class="ana-table ana-table-compacte">
+        <thead><tr><th>${titre}</th><th>Montres</th><th>Facturé</th><th>Taux acc.</th></tr></thead>
+        <tbody>${l.map(x => `<tr><td><span class="ana-jauge"><i style="width:${x.n / max * 100}%"></i></span>${echap(x.v)}</td><td>${x.n}</td><td>${x.ca ? eur(x.ca) : "—"}</td><td>${x.rep ? fmtPct(x.acc / x.rep) : "—"}</td></tr>`).join("")}</tbody>
+      </table>` : "<p class='liste-vide'>Pas encore de données.</p>";
+  };
+  classement("marque", "#ana-marques", "Marque");
+  classement("typeObjet", "#ana-types", "Type");
+
+  // ---------- Jours de dépôt ----------
+  const JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+  const parJour = JOURS.map(() => 0);
+  entresPeriode.forEach(t => { parJour[(dEntree(t).getDay() + 6) % 7]++; });
+  const maxJ = Math.max(1, ...parJour);
+  $("#ana-jours").innerHTML = `<div class="ana-jours">${JOURS.map((j, i) => `
+    <div class="ana-jour"><span>${j}</span><span class="ana-jauge large"><i style="width:${parJour[i] / maxJ * 100}%"></i></span><b>${parJour[i]}</b><em>${entresPeriode.length ? Math.round(parJour[i] / entresPeriode.length * 100) + " %" : ""}</em></div>`).join("")}</div>`;
+
+  // ---------- Acceptation par tranche de montant ----------
+  const tranches = [[0, 50], [50, 100], [100, 150], [150, 250], [250, Infinity]];
+  $("#ana-tranches").innerHTML = `
+    <table class="ana-table ana-table-compacte">
+      <thead><tr><th>Montant du devis</th><th>Réponses</th><th>Acceptés</th><th>Taux</th><th>Réponse moy.</th></tr></thead>
+      <tbody>${tranches.map(([a, b]) => {
+        const l = repondus.filter(t => {
+          const tot = (t.devis.lignes || []).filter(x => !x.optionnelle).reduce((s, x) => s + (parseFloat(x.prix) || 0), 0);
+          return tot >= a && tot < b;
+        });
+        const acc = l.filter(t => t.devis.statut === "accepte").length;
+        const r = l.map(delaisTicket).map(d => d.reponse).filter(v => v != null);
+        return `<tr><td>${b === Infinity ? "≥ " + a + " €" : a + " – " + b + " €"}</td><td>${l.length}</td><td>${acc}</td>
+          <td>${l.length ? `<span class="ana-jauge"><i style="width:${acc / l.length * 100}%"></i></span>${fmtPct(acc / l.length)}` : "—"}</td><td>${fmtJ(moyenne(r))}</td></tr>`;
+      }).join("")}</tbody>
+    </table>`;
+
+  // ---------- Texte analytique ----------
+  $("#ana-texte").innerHTML = texteAnalyse({ mois, tickets, anPasse, tauxAcc, delRep, listePros, caPros, parJour, JOURS, entresPeriode, nMois, groupes });
+}
+
+function texteAnalyse({ mois, anPasse, tauxAcc, delRep, listePros, caPros, parJour, JOURS, entresPeriode, nMois, groupes }) {
+  const p = [];
+  const evol = (a, b) => {
+    if (!b) return "";
+    const v = Math.round((a - b) / b * 100);
+    return v === 0 ? `<span class="ana-stable">stable</span>`
+      : `<span class="${v > 0 ? "ana-hausse" : "ana-baisse"}">${v > 0 ? "▲ +" : "▼ "}${v} %</span>`;
+  };
+  const cur = mois[mois.length - 1], prec = mois[mois.length - 2];
+  const auj = new Date();
+  const fraction = auj.getDate() / new Date(auj.getFullYear(), auj.getMonth() + 1, 0).getDate();
+
+  // Entrées du mois en cours (projection) vs mois précédent et vs N-1
+  if (cur && prec) {
+    const proj = fraction > 0.15 ? Math.round(cur.entrees / fraction) : null;
+    const n1 = anPasse.get(cur.a - 1 + "-" + String(cur.m).padStart(2, "0")) || 0;
+    p.push(`<b>Entrées.</b> ${cur.entrees} montre${cur.entrees > 1 ? "s" : ""} entrée${cur.entrees > 1 ? "s" : ""} depuis le début de ${MOIS_FR[cur.m - 1]}`
+      + (proj != null && fraction < 1 ? `, soit un rythme d'environ <b>${proj}</b> sur le mois ${evol(proj, prec.entrees)} par rapport à ${MOIS_FR[prec.m - 1]} (${prec.entrees})` : ` (${prec.entrees} en ${MOIS_FR[prec.m - 1]})`)
+      + (n1 ? `. L'an dernier à la même période : ${n1} sur tout le mois.` : "."));
+  }
+  // Moyenne 3 derniers mois complets vs 3 précédents
+  const complets = mois.slice(0, -1);
+  if (complets.length >= 6) {
+    const r3 = complets.slice(-3), a3 = complets.slice(-6, -3);
+    const s = k => l => l.reduce((x, m) => x + m[k], 0);
+    p.push(`<b>Tendance.</b> Sur les 3 derniers mois complets : ${s("entrees")(r3)} entrées ${evol(s("entrees")(r3), s("entrees")(a3))} et ${eur(s("ca")(r3))} de prestations ${evol(s("ca")(r3), s("ca")(a3))} par rapport aux 3 mois d'avant.`);
+  }
+  // Meilleur mois
+  const best = [...mois].sort((a, b) => b.ca - a.ca)[0];
+  if (best && best.ca) p.push(`<b>Meilleur mois</b> en prestations sur la période : ${libMois(best.a, best.m)} avec ${eur(best.ca)} (${best.rendus} montres rendues).`);
+
+  // Devis
+  if (tauxAcc != null) {
+    const mRep = moyenne(delRep), medRep = mediane(delRep);
+    const lents = delRep.filter(v => v > 7).length;
+    p.push(`<b>Devis.</b> ${Math.round(tauxAcc * 100)} % des devis sont acceptés. Les clients répondent en ${fmtJ(mRep)} en moyenne (médiane ${fmtJ(medRep)})`
+      + (lents ? ` ; ${lents} réponse${lents > 1 ? "s" : ""} ${lents > 1 ? "ont" : "a"} pris plus d'une semaine — une relance à J+3 pourrait raccourcir ce délai.` : "."));
+  }
+  // Client vs pro
+  const g = Object.fromEntries(groupes.map(([n, l]) => [n, l]));
+  const tc = moyenne((g.Client || []).map(d => d.total).filter(v => v != null));
+  const tp = moyenne((g.Pro || []).map(d => d.total).filter(v => v != null));
+  const rc = moyenne((g.Client || []).map(d => d.reponse).filter(v => v != null));
+  const rp = moyenne((g.Pro || []).map(d => d.reponse).filter(v => v != null));
+  if (tc != null && tp != null) {
+    p.push(`<b>Client ou pro.</b> Une montre de particulier reste ${fmtJ(tc)} à l'atelier, une montre pro ${fmtJ(tp)}.`
+      + (rc != null && rp != null ? ` Les particuliers répondent aux devis en ${fmtJ(rc)}, les pros en ${fmtJ(rp)}.` : ""));
+  }
+  // Goulot d'étranglement
+  const tous = g.Tous || [];
+  const etapes = [["devis", "le diagnostic avant devis"], ["reponse", "l'attente de la réponse du client"], ["reparation", "la réparation (pièces comprises)"], ["retrait", "l'attente du retrait"]]
+    .map(([k, lib]) => [lib, moyenne(tous.map(d => d[k]).filter(v => v != null))]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]);
+  if (etapes.length) p.push(`<b>Là où le temps passe.</b> L'étape la plus longue est ${etapes[0][0]} (${fmtJ(etapes[0][1])} en moyenne)${etapes[1] ? `, devant ${etapes[1][0]} (${fmtJ(etapes[1][1])})` : ""}.`);
+
+  // Pros
+  if (listePros.length && caPros) {
+    const top = listePros[0];
+    const part = top.ca / caPros;
+    p.push(`<b>Clients pro.</b> ${echap(top.n)} est ton premier client pro avec ${eur(top.ca)}, soit ${Math.round(part * 100)} % du chiffre pro`
+      + (part > 0.4 ? " — une dépendance à surveiller." : ".")
+      + (listePros.length > 1 ? ` Suivi de ${echap(listePros[1].n)} (${eur(listePros[1].ca)}).` : ""));
+  }
+  // Jour le plus chargé
+  if (entresPeriode.length) {
+    const i = parJour.indexOf(Math.max(...parJour));
+    p.push(`<b>Affluence.</b> Le ${JOURS[i].toLowerCase()} concentre ${Math.round(parJour[i] / entresPeriode.length * 100)} % des dépôts sur les ${nMois} derniers mois.`);
+  }
+  return p.length ? p.map(x => `<p>${x}</p>`).join("") : "<p>Pas encore assez de données pour une analyse.</p>";
+}
+
+$("#btn-analyse").addEventListener("click", () => montrerVue("analyse"));
+$("#btn-ana-retour").addEventListener("click", () => montrerVue("bilan"));
+$("#ana-periode").addEventListener("change", rendreAnalyse);
